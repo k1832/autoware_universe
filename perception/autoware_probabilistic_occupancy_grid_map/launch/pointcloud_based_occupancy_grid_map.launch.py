@@ -165,7 +165,7 @@ def generate_launch_description():
         [
             add_launch_arg("use_multithread", "false"),
             add_launch_arg("use_intra_process", "true"),
-            add_launch_arg("use_pointcloud_container", "false"),
+            add_launch_arg("use_pointcloud_container", "true"),
             add_launch_arg("pointcloud_container_name", "pointcloud_container"),
             add_launch_arg("individual_container_name", "occupancy_grid_map_container"),
             add_launch_arg("input/obstacle_pointcloud", "no_ground/oneshot/pointcloud"),
