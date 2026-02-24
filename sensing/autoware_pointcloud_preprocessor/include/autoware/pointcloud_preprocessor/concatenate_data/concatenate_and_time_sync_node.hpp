@@ -92,6 +92,20 @@ private:
     std::string matching_strategy;
   } params_;
 
+  struct CropBoxParam
+  {
+    bool enable{false};
+    double min_x{0.0};
+    double max_x{0.0};
+    double min_y{0.0};
+    double max_y{0.0};
+    double min_z{0.0};
+    double max_z{0.0};
+    bool negative{false};
+  } crop_box_param_;
+
+  void apply_crop_box_filter(typename MsgTraits::PointCloudMessage & cloud);
+
   double current_concatenate_cloud_timestamp_{0.0};
   double latest_concatenate_cloud_timestamp_{0.0};
 

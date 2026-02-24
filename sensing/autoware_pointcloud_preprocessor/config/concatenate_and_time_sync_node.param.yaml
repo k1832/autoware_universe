@@ -18,3 +18,12 @@
     output_frame: base_link
     matching_strategy:
       type: naive
+    crop_box:
+      enable: false
+      min_x: -50.0
+      max_x: 100.0
+      min_y: -50.0
+      max_y: 50.0
+      min_z: -2.0
+      max_z: 3.0
+      negative: false

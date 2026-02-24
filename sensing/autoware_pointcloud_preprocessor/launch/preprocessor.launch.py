@@ -111,34 +111,44 @@ def launch_setup(context, *args, **kwargs):
         )
         concat_components = [time_sync_component, concat_component]
 
-    # set crop box filter as a component
-    cropbox_component = ComposableNode(
-        package=pkg,
-        plugin="autoware::pointcloud_preprocessor::CropBoxFilterComponent",
-        name="crop_box_filter",
-        remappings=[
-            (
-                "input",
-                PythonExpression(
-                    [
-                        "'points_raw/concatenated' if len(",
-                        LaunchConfiguration("input_points_raw_list"),
-                        ") > 1 else ",
-                        LaunchConfiguration("input_points_raw_list"),
-                        "[0]",
-                    ]
-                ),
-            ),
-            ("output", LaunchConfiguration("output_points_raw")),
-        ],
-        parameters=[
-            crop_box_filter_node_param,
-            {
-                "input_frame": LaunchConfiguration("tf_output_frame"),
-                "output_frame": LaunchConfiguration("tf_output_frame"),
-            },
-        ],
+    use_integrated_crop_box = (
+        LaunchConfiguration("use_integrated_crop_box").perform(context).lower() == "true"
     )
+
+    if use_integrated_crop_box:
+        # When integrated crop box is enabled, the concat node applies AABB filtering
+        # inline before publishing, eliminating the separate CropBoxFilterComponent hop.
+        all_components = concat_components
+    else:
+        # set crop box filter as a separate component
+        cropbox_component = ComposableNode(
+            package=pkg,
+            plugin="autoware::pointcloud_preprocessor::CropBoxFilterComponent",
+            name="crop_box_filter",
+            remappings=[
+                (
+                    "input",
+                    PythonExpression(
+                        [
+                            "'points_raw/concatenated' if len(",
+                            LaunchConfiguration("input_points_raw_list"),
+                            ") > 1 else ",
+                            LaunchConfiguration("input_points_raw_list"),
+                            "[0]",
+                        ]
+                    ),
+                ),
+                ("output", LaunchConfiguration("output_points_raw")),
+            ],
+            parameters=[
+                crop_box_filter_node_param,
+                {
+                    "input_frame": LaunchConfiguration("tf_output_frame"),
+                    "output_frame": LaunchConfiguration("tf_output_frame"),
+                },
+            ],
+        )
+        all_components = concat_components + [cropbox_component]
 
     # set container to run all required components in the same process
     container = ComposableNodeContainer(
@@ -146,7 +156,7 @@ def launch_setup(context, *args, **kwargs):
         namespace=ns,
         package="rclcpp_components",
         executable="component_container",
-        composable_node_descriptions=concat_components + [cropbox_component],
+        composable_node_descriptions=all_components,
         output="screen",
     )
 
@@ -224,6 +234,13 @@ def generate_launch_description():
         "separate_concatenate_node_and_time_sync_node",
         "true",
         "Set True to separate concatenate node and time_sync node. which will cause to larger memory usage.",
+    )
+
+    add_launch_arg(
+        "use_integrated_crop_box",
+        "false",
+        "When true, the concatenate node applies crop box filtering inline, "
+        "skipping the separate CropBoxFilterComponent.",
     )
 
     return launch.LaunchDescription(launch_arguments + [OpaqueFunction(function=launch_setup)])

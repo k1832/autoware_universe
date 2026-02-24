@@ -20,6 +20,8 @@
 
 #include <pcl_conversions/pcl_conversions.h>
 
+#include <cmath>
+#include <cstring>
 #include <limits>
 #include <list>
 #include <memory>
@@ -75,6 +77,24 @@ PointCloudConcatenateDataSynchronizerComponentTemplated<MsgTraits>::
   }
 
   params_.matching_strategy = declare_parameter<std::string>("matching_strategy.type");
+
+  // Optional integrated crop box filter parameters
+  crop_box_param_.enable = declare_parameter<bool>("crop_box.enable", false);
+  if (crop_box_param_.enable) {
+    crop_box_param_.min_x = declare_parameter<double>("crop_box.min_x");
+    crop_box_param_.max_x = declare_parameter<double>("crop_box.max_x");
+    crop_box_param_.min_y = declare_parameter<double>("crop_box.min_y");
+    crop_box_param_.max_y = declare_parameter<double>("crop_box.max_y");
+    crop_box_param_.min_z = declare_parameter<double>("crop_box.min_z");
+    crop_box_param_.max_z = declare_parameter<double>("crop_box.max_z");
+    crop_box_param_.negative = declare_parameter<bool>("crop_box.negative", false);
+    RCLCPP_INFO(
+      get_logger(), "Integrated crop box filter enabled: [%.2f, %.2f] x [%.2f, %.2f] x [%.2f, %.2f] negative=%s",
+      crop_box_param_.min_x, crop_box_param_.max_x,
+      crop_box_param_.min_y, crop_box_param_.max_y,
+      crop_box_param_.min_z, crop_box_param_.max_z,
+      crop_box_param_.negative ? "true" : "false");
+  }
 
   if (params_.matching_strategy == "naive") {
     collector_matching_strategy_ = std::make_unique<NaiveMatchingStrategy<MsgTraits>>(*this);
@@ -309,6 +329,9 @@ void PointCloudConcatenateDataSynchronizerComponentTemplated<MsgTraits>::publish
 
   if (publish_pointcloud) {
     latest_concatenate_cloud_timestamp_ = current_concatenate_cloud_timestamp_;
+    if (crop_box_param_.enable) {
+      apply_crop_box_filter(*concatenated_cloud_result.concatenate_cloud_ptr);
+    }
     concatenated_cloud_publisher_->publish(
       std::move(concatenated_cloud_result.concatenate_cloud_ptr));
     // publish transformed raw pointclouds
@@ -526,6 +549,46 @@ void PointCloudConcatenateDataSynchronizerComponentTemplated<MsgTraits>::add_clo
   const std::shared_ptr<CloudCollector<MsgTraits>> & collector)
 {
   cloud_collectors_.push_back(collector);
+}
+
+template <typename MsgTraits>
+void PointCloudConcatenateDataSynchronizerComponentTemplated<MsgTraits>::apply_crop_box_filter(
+  typename MsgTraits::PointCloudMessage & cloud)
+{
+  const int x_offset = cloud.fields[pcl::getFieldIndex(cloud, "x")].offset;
+  const int y_offset = cloud.fields[pcl::getFieldIndex(cloud, "y")].offset;
+  const int z_offset = cloud.fields[pcl::getFieldIndex(cloud, "z")].offset;
+
+  size_t output_size = 0;
+
+  for (size_t global_offset = 0; global_offset + cloud.point_step <= cloud.data.size();
+       global_offset += cloud.point_step) {
+    float x, y, z;
+    std::memcpy(&x, &cloud.data[global_offset + x_offset], sizeof(float));
+    std::memcpy(&y, &cloud.data[global_offset + y_offset], sizeof(float));
+    std::memcpy(&z, &cloud.data[global_offset + z_offset], sizeof(float));
+
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) {
+      continue;
+    }
+
+    const bool point_is_inside =
+      z > crop_box_param_.min_z && z < crop_box_param_.max_z &&
+      y > crop_box_param_.min_y && y < crop_box_param_.max_y &&
+      x > crop_box_param_.min_x && x < crop_box_param_.max_x;
+
+    if ((!crop_box_param_.negative && point_is_inside) ||
+        (crop_box_param_.negative && !point_is_inside)) {
+      if (output_size != global_offset) {
+        std::memcpy(&cloud.data[output_size], &cloud.data[global_offset], cloud.point_step);
+      }
+      output_size += cloud.point_step;
+    }
+  }
+
+  cloud.data.resize(output_size);
+  cloud.width = static_cast<uint32_t>(output_size / cloud.point_step);
+  cloud.row_step = static_cast<uint32_t>(output_size / cloud.height);
 }
 
 }  // namespace autoware::pointcloud_preprocessor
